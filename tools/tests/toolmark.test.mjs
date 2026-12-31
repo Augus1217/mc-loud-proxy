@@ -54,8 +54,8 @@ const CASES = {
   QUOTED: { chunks: ['协议的写法是 `', '<tool_call>{"name":"bash","arguments":{}}</tool_call>', '` 这样。\n\n就这样。'], expect: { calls: 0, shownAsText: true } },
   // 工具名不在声明里：显示成文本，不能执行
   BAD_NAME: { chunks: ['先说结论。\n\n', '<tool_call>{"name":"not_a_tool","arguments":{}}</tool_call>'], expect: { calls: 0, shownAsText: true } },
-  // 带属性写法（解析器不认）：显示成文本
-  ATTR: { chunks: ['先说明。\n\n', '<tool_call name="bash">{"name":"bash","arguments":{}}</tool_call>'], expect: { calls: 0, shownAsText: true } },
+  // 带属性写法（PR #6 起支持）：工具名在 name 属性里、块内直接是参数 JSON → 解析成调用
+  ATTR: { chunks: ['先说明。\n\n', '<tool_call name="bash">{"description":"d","command":"pwd"}</tool_call>'], expect: { calls: 1, keeps: '先说明', noMarkup: true, notShownAsText: true } },
   // 【2026-12-05】引用态下的**超长**工具块：绝不显示。
   // 实测把一个 6KB 的 write 调用误判成"引用示例"，整份源码糊进聊天
   // （会话「Tactical Strike」：math.js 全文出现在正文里，且标记被转义成 <\u200btool_call）。

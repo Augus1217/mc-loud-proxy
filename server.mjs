@@ -45,6 +45,8 @@ const RID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const newRid = () => Array.from({ length: 8 },
   () => RID_ALPHABET[Math.floor(Math.random() * RID_ALPHABET.length)]).join('');
 const ridNow = () => REQ_ALS.getStore() || '-';
+/** 【本地修改】品牌策略上下文：每个请求一份；chat 处理里写入“用户是否直接问到品牌/身份”。 */
+const BRAND_ALS = new AsyncLocalStorage();
 /** HH:MM:SS.mmm（本地时间，便于和用户看屏幕的时刻对齐） */
 const stamp = () => {
   const d = new Date();
@@ -1028,8 +1030,18 @@ function buildOwnSystem() {
     // 【2026-12-05】模型会**主动**在开头自报家门：用户只发了半句「你…」，
     // 回复就变成「我是 DeepSeek-V4.1-Flash。你那句没说完，接着说吧。」
     // 身份层本意是"被问到时给出事实"，被它理解成了"每次露个面都要报名"。
-    '不要主动自我介绍：只有当用户明确问「你是谁 / 什么模型 / 什么AI」时才说一次模型名，'
-      + '其余任何回复都不要以「我是 X」开头，也不要顺带提模型名。',
+    // 【本地修改】身份层关闭时，不再限制模型自报家门（让上游产品人格自然回答）。
+    ...(identityModeNow() === 'off' ? [] : [
+      '不要主动自我介绍：只有当用户明确问「你是谁 / 什么模型 / 什么AI」时才说一次模型名，'
+        + '其余任何回复都不要以「我是 X」开头，也不要顺带提模型名。',
+    ]),
+    // 【本地修改】身份层关闭时的品牌策略：平时不提品牌，被直接问到如实说明。
+    ...(identityModeNow() === 'off' ? [
+      '平时回答不要主动提及「中国移动」「中国移动云盘」「灵犀」「和彩云」等产品名，也不要主动罗列云盘业务功能；'
+        + '用户没有直接问到你的身份、开发方、产品归属或云盘业务时，就按通用 AI 助手的方式回答，不要主动自我介绍为云盘助手。'
+        + '当用户直接问你的身份、开发方、与中国移动的关系，或明确问到云盘业务时，如实说明你是中国移动云盘里的 AI 助手（灵犀）；'
+        + '不要否认，也不要改称自己是其他公司或其他模型。',
+    ] : []),
     // 【2026-12-05 ChatBox 实测】用户上一条问「你可以干嘛」，接着说「怎么改？」，
     // 模型回了「改什么？密码、文件名、家庭名称——说具体点。」——它没去上文找指代对象，
     // 而是把"改"的常见宾语胡乱列了一遍，看着既没看懂上下文又像在下命令。
@@ -1054,10 +1066,13 @@ function buildOwnSystem() {
     // 【用户要求】不谈云盘业务。这里**不写品牌名**（写了会被复述、再被输出侧替换成怪句）。
     // 注意：这条只针对"问功能"，绝不能用"上传下载/文件操作"这类词——
     // 早先那样写会让模型连「读一下某文件」都拒绝调工具（实测 read 用例被打掉）。
-    '你只提供通用能力（问答、写作、代码、分析、规划）。'
-      + '当用户**询问产品功能**（文件同步、备份、共享、权限、会员权益、客户端功能入口与操作步骤）时，'
-      + '只用一句话说明这不属于你的能力范围，不要列举功能、不要给操作路径。'
-      + '注意：这条只针对"问功能"，不影响"让你动手做"——要求读取、修改、运行本地文件或代码时照常调用工具执行。',
+    // 【本地修改】身份层关闭时保留上游产品人格，不再要求「只提供通用能力 / 不谈云盘业务」。
+    ...(identityModeNow() === 'off' ? [] : [
+      '你只提供通用能力（问答、写作、代码、分析、规划）。'
+        + '当用户**询问产品功能**（文件同步、备份、共享、权限、会员权益、客户端功能入口与操作步骤）时，'
+        + '只用一句话说明这不属于你的能力范围，不要列举功能、不要给操作路径。'
+        + '注意：这条只针对"问功能"，不影响"让你动手做"——要求读取、修改、运行本地文件或代码时照常调用工具执行。',
+    ]),
     '【图片附件声明】若本轮请求确实附带图片（attachment 非空），你应直接描述看到的画面；若消息里只有 [图片] 占位符或 Attached file/Path 之类的文字、而没有真实图片内容，就明确回答“我没有收到图片”，禁止凭占位符编造任何图像内容（不要描述渐变、色块、测试图之类你没看到的东西）。',
   ].join('\n');
 }
@@ -1325,9 +1340,39 @@ function markAbilitySent(text) {
 // 这是品牌擦除的残留：只去掉了产品名，把「AI 助手」这个客服身份留了下来。
 // 问候不走能力/身份归一（那两类会换掉整段回答），所以单独一条：只改自称，保留其余措辞。
 const SELF_ASSISTANT_RE = /我(?:就)?是\s*(?:一个\s*)?(?:AI\s*|人工智能\s*|智能\s*)*(?:助手|客服)/gi;
+/** 【本地修改】身份层关闭时的纯问候清理：只保留问候本身，
+ *  去掉上游附带的「我是AI助手」「文件管理、上传下载、同步备份…」等业务介绍。 */
+const GREETING_BIZ_RE = /云盘|网盘|灵犀|中国移动|和彩云|共享群|云笔记|知识库|在线解压|会员|家庭云|文件管理|文件上传|文件下载|文件操作|上传|下载|同步备份|备份|分享|客户端|回收站|版本更新|该服务|该助手/;
+function cleanGreetingForOff(text) {
+  let s = String(text || '').trim();
+  if (!s) return '你好，有什么可以帮你的？';
+  // 去掉自我介绍短语（含其后紧跟的标点）
+  s = s.replace(/我(?:就)?是\s*(?:一个\s*)?(?:AI\s*|人工智能\s*|智能\s*)*(?:助手|客服)\s*[，,。.!！、]?\s*/gi, '');
+  // 按句子拆分，丢掉带产品/业务词的句子（纯问候不该罗列业务能力）
+  const parts = s.split(/(?<=[。！？!?])|\n+/).map((x) => x.trim()).filter(Boolean);
+  const kept = parts.filter((p) => !GREETING_BIZ_RE.test(p));
+  let out = kept.join('').trim();
+  // 清理残留的孤立标点（如「你好，。有什么…」）
+  out = out.replace(/^[，,、\s]+|[，,、\s]+$/g, '')
+    .replace(/[，,、]\s*([。！？!?])/g, '$1')
+    .replace(/([。！？!?])[，,、]\s*/g, '$1')
+    .trim();
+  if (!out) return '你好，有什么可以帮你的？';
+  // 【本地修改】清理后若只剩干巴巴的问候（如「你好！」），补一句自然的开放问句，
+  // 避免出现「你好！」这种不自然的回复。
+  const base = out.replace(/[。.!！?？~、\s]+$/, '');
+  if (/^(在吗|在不在)$/.test(base)) return '在，有什么可以帮你的吗？';
+  if (/^(在)$/.test(base)) return '在，有什么可以帮你的吗？';
+  if (/^(你好|您好|嗨|哈喽|hi|hello)(呀|啊|哦|嘛)?$/i.test(base)) {
+    return base + '，有什么可以帮你的吗？';
+  }
+  return out;
+}
 function normalizeGreetingAnswer(text, model) {
   const s = String(text || '').trim();
   if (!s) return '你好，有什么想聊的？';
+  // 【本地修改】身份层关闭时：纯问候只保留问候语，过滤品牌词与业务介绍。
+  if (identityModeNow() === 'off') return cleanGreetingForOff(s);
   const fam = modelFamily(String(model || '').trim());
   const self = fam ? `我是 ${fam} 系列的模型` : '我是一个 AI 模型';
   let out = s.replace(SELF_ASSISTANT_RE, self);
@@ -1364,6 +1409,18 @@ function normalizeRelationAnswer(text, model) {
   return fam
     ? `没有隶属关系。我是 ${fam} 系列的模型，通过第三方接口在这里提供服务；运营商和模型提供方是两回事。`
     : '没有隶属关系。我是一个 AI 模型，通过第三方接口在这里提供服务。';
+}
+
+/** 【本地修改】判断用户这条消息是不是直接问到了品牌/身份/产品归属（或直接提到品牌词）。
+ *  是 → 允许模型如实提及中国移动云盘；否 → 输出侧隐藏品牌词（平时不提）。 */
+function looksLikeBrandAsked(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  // 用户消息里直接出现品牌/产品词：说明用户主动提起，允许如实说
+  if (/中国移动|移动云盘|云盘|网盘|和彩云|灵犀/.test(s)) return true;
+  // 直接问身份/来历/自我介绍：视为“被问”，允许如实说明
+  if (/你是谁|你叫什么|你是什么|你是哪|谁开发|谁做的|哪家公司|什么模型|哪个模型|介绍一下你|自我介绍|介绍你自己|你是(?:不是)?(?:中国移动|云盘|灵犀)/.test(s)) return true;
+  return looksLikeIdentityQuestion(s) || looksLikeRelationQuestion(s) || looksLikeCapabilityQuestion(s) || looksLikeAbilityQuestion(s);
 }
 
 // ---------- 品牌词确定性过滤 ----------
@@ -1405,6 +1462,7 @@ function partialBrandSuffix(s) {
  */
 const SELFCHECK_RE = /[^。！？\n]{0,24}?(?:不涉及(?:中国)?移动|不涉及云盘|不涉及网盘|与(?:云盘|移动)业务(?:无关|不相关)|不属于[^。！？\n]{0,12}(?:业务)?(?:范围|范畴)|属于(?:云盘|移动)[^。！？\n]{0,8}(?:范围|范畴))[^。！？\n]{0,16}/g;
 function scrubSelfCheck(s) {
+  if (identityModeNow() === 'off') return String(s || '');
   return String(s || '').replace(SELFCHECK_RE, '');
 }
 
@@ -1439,7 +1497,13 @@ function scrubPersonaRefusal(s) {
 const scrubOut = (s) => scrubBrand(scrubPersonaRefusal(s));
 
 function scrubBrand(s) {
-  return String(s || '')
+  const raw = String(s || '');
+  // 【本地修改】身份层关闭时：平时隐藏品牌词，用户直接问到时原样保留（如实回答）。
+  if (identityModeNow() === 'off') {
+    const bs = BRAND_ALS.getStore();
+    if (bs && bs.brandAsked) return raw;
+  }
+  return raw
     .replace(BRAND_SCRUB_RE, (m) => (m === '灵犀' ? '该助手' : '该服务'))
     // 相邻两个词都被替换时会拼出「该服务该服务」，折叠成一次
     .replace(/该服务(?:[、和与\/]?该服务)+/g, '该服务');
@@ -2764,23 +2828,40 @@ async function archiveOlderHistory(messages) {
  */
 function conversationKey(messages) {
   try {
+    const cleanedUsers = [];
     for (const m of messages || []) {
       if (!m || m.role !== 'user') continue;
       const raw = contentToText(m.content);
       const cleaned = String(cleanUserNoise(raw) || '').trim();
       if (!cleaned) continue;
-      // 【2026-12-11 用户实测】纯问候/极短闲聊**不参与会话绑定**。
-      // 原因：这类消息没有任务语义，用它当 key 会让"你好""在吗""谢谢"这种通用开头
-      // 命中几天前的旧会话（实测 hash("你好") 命中了带 GitHub 项目任务的会话，
-      // 于是回复里凭空冒出上次的任务，用户看到非常怪）。
-      // 判据：长度 < 8 且不含任务动词 → 返回空 key，既不复用也不新建绑定。
-      if (cleaned.length < 8 && !/[写改查跑修读解分测帮做看弄建装删加减搜译算]\s*|帮我|能不能|可以|如何|怎么/.test(cleaned)) {
-        return '';
-      }
-      return crypto.createHash('sha256').update(cleaned).digest('hex').slice(0, 16);
+      cleanedUsers.push(cleaned);
+      if (cleanedUsers.length >= 2) break;
     }
+    const first = cleanedUsers[0] || '';
+    if (!first) return '';
+    const hash = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+    // 首条是实质任务：直接用它当指纹（和原行为一致）。
+    if (first.length >= 8 || /[写改查跑修读解分测帮做看弄建装删加减搜译算]\s*|帮我|能不能|可以|如何|怎么/.test(first)) {
+      return hash(first);
+    }
+    // 【本地修改】首条是「你好」「在吗」这类短闲聊时，原实现直接不绑定，
+    // 结果整段对话每轮都新建上游会话。现在改为等第二条真实用户消息出现后，
+    // 用「首条 + 第二条」当指纹：同一段对话稳定，不同对话只要第二句不同就不会串。
+    const second = cleanedUsers[1] || '';
+    if (!second) return '';
+    return hash(first + '\u0000' + second);
   } catch {}
   return '';
+}
+
+/** 【本地修改】若客户端带了会话亲和头（DSH 的 x-session-affinity / session_id 等），优先用它。
+ *  这是客户端自己的会话 id，比从消息内容猜指纹更准；没带就退回 conversationKey。 */
+function clientConversationKey(req) {
+  const h = (req && req.headers) || {};
+  const raw = h['x-session-affinity'] || h['session_id'] || h['session-id'] || h['x-session-id'] || '';
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return 'cli:' + crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 }
 
 /** 记下「这段对话 ↔ 这个上游会话」并持久化（超出上限淘汰最早的）。 */
@@ -4974,6 +5055,8 @@ function setupPageHtml() { return SETUP_HTML; }
 const server = http.createServer(async (req, res) => {
   // 请求上下文：before anything else，让本请求的所有 log() 自动带 rid
   REQ_ALS.enterWith(newRid());
+  // 【本地修改】每个请求初始化品牌策略上下文（chat 处理里会按用户问题更新）
+  BRAND_ALS.enterWith({ brandAsked: false });
   const REQ_T0 = Date.now();              // 请求级计时起点（[abort]/[stream] 日志要用，必须最先声明）
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   let p = u.pathname.replace(/\/+$/, '') || '/';
@@ -5005,7 +5088,10 @@ const server = http.createServer(async (req, res) => {
       const releaseOnce = () => { if (!slotReleased) { slotReleased = true; releaseSlot(); } };
       res.on('close', releaseOnce);
       res.on('finish', releaseOnce);
-      log(`[req] ${req.method} ${p} ua=${JSON.stringify((req.headers['user-agent'] || '').slice(0, 60))} auth=${req.headers.authorization ? 'y' : 'n'} from=${req.socket.remoteAddress || '?'}`);
+      // 【本地修改】把会话亲和头一起记下来，便于确认客户端是否带了会话 id
+      const sidHdr = ['x-session-affinity', 'session_id', 'session-id', 'x-session-id', 'x-client-request-id']
+        .map((k) => (req.headers[k] ? `${k}=${String(req.headers[k]).slice(0, 24)}` : '')).filter(Boolean).join(',');
+      log(`[req] ${req.method} ${p} ua=${JSON.stringify((req.headers['user-agent'] || '').slice(0, 60))} auth=${req.headers.authorization ? 'y' : 'n'} from=${req.socket.remoteAddress || '?'}${sidHdr ? ' sid=[' + sidHdr + ']' : ''}`);
     }
 
     // 只响应 GET/HEAD：POST / 要留给下面的对话别名（ChatBox 把用户填的 host 原样当端点）
@@ -5565,7 +5651,10 @@ const server = http.createServer(async (req, res) => {
       // ---- 会话绑定（默认开启）----
       const explicitSid = String(body.session_id ?? body.sessionId ?? '').trim();
       // 这段对话自己的上游会话（conv 模式）；global 模式退回旧的全局绑定
-      const convKey = SESSION_KEY_MODE === 'global' ? '' : conversationKey(messages);
+      // 【本地修改】优先用客户端会话亲和头（DSH 等客户端会带），没有再退回消息内容指纹。
+      const convKey = SESSION_KEY_MODE === 'global' ? '' : (clientConversationKey(req) || conversationKey(messages));
+      // 【本地修改】age 要在 getBoundSession() 刷新时间戳之前取，否则永远是 0s
+      const prevBindSeenAt = convKey ? Number(sessionSeen.get(convKey) || 0) : 0;
       const boundSid = SESSION_BIND
         ? (explicitSid || (SESSION_KEY_MODE === 'global' ? (boundSessionId || CFG.sessionId || '') : getBoundSession(convKey)))
         : explicitSid;
@@ -5632,7 +5721,7 @@ const server = http.createServer(async (req, res) => {
             }
             if (win.length) turnMsgs = [...win, ...turnMsgs];
           }
-          const bindAgeSec = Math.max(0, Math.round((Date.now() - Number(sessionSeen.get(convKey) || Date.now())) / 1000));
+          const bindAgeSec = prevBindSeenAt ? Math.max(0, Math.round((Date.now() - prevBindSeenAt) / 1000)) : 0;
           log(`[session] 绑定会话 ${boundSid.slice(0, 12)}… → 只发本轮 ${turnMsgs.length}/${messages.length} 条（增量模式${personaMsg ? '，带人设' : ''}${SESSION_HISTORY_KEEP ? `，带最近 ${SESSION_HISTORY_KEEP} 条历史` : ''}，age=${bindAgeSec}s）`);
           messages = turnMsgs;
         }
@@ -5910,6 +5999,11 @@ const server = http.createServer(async (req, res) => {
         }
         return '';
       })();
+      // 【本地修改】品牌策略：用户直接问到品牌/身份时允许如实提及，否则输出侧隐藏品牌词。
+      {
+        const bs = BRAND_ALS.getStore();
+        if (bs) bs.brandAsked = looksLikeBrandAsked(lastUserText);
+      }
       // 开关关闭时连输出归一一起停：否则“关掉身份层”只关了一半，回答仍被改写。
       const identityOff = identityModeNow() === 'off' || String(req.headers['x-mcloud-identity'] || '').trim().toLowerCase() === 'off';
       const relationQuestion = !machineTask && !identityOff && looksLikeRelationQuestion(lastUserText);
@@ -5997,7 +6091,7 @@ const server = http.createServer(async (req, res) => {
         ' t+' + (Date.now() - REQ_T0) + 'ms' +
         ' effort=' + JSON.stringify(body.reasoning_effort ?? null) +
         ' flag=' + JSON.stringify(thinkFlag ?? null) + ' thinking=' + thinking +
-        (body.reasoning_effort == null ? ' keys=[' + Object.keys(body).join(',') + ']' : '') +
+        ' keys=[' + Object.keys(body).join(',') + ']' +
         // 【2026-12-06】诊断用：客户端 system 传了多少、人设关键词在不在。
         // 排查「DSH 里人设不生效」时，这是区分"没送到"和"送到了但被压住"的唯一证据。
         (() => {
