@@ -1,6 +1,6 @@
 # mc-loud-proxy
 
-把中国移动云盘内置的 AI（灵犀）包装成 **OpenAI 兼容接口**，让 Deepseek harness、ChatBox、自研 App、Agent 框架等任意客户端都能像调用 `/v1/chat/completions` 一样使用它。
+把中国移动云盘内置的 AI（灵犀）包装成 **OpenAI 兼容接口**，让 Deepseek harness、Kelivo、ChatBox、自研 App、Agent 框架等任意客户端都能像调用 `/v1/chat/completions` 一样使用它。
 
 上游有纯文本对话和上传文件通道，没有 `tools` 协议。本项目用「提示词 + 文本标记」模拟工具调用，并把**执行权交回客户端**：模型只负责说要调什么，真正干活的是调用方。
 
@@ -80,8 +80,12 @@ MCXY（mcxy）是一款使用原生 Java 开发的 Android 应用，将上游 AI
 
 ```text
 mcxy/
-├── mcxy-privacy-preview.apk   # 隐私/布局优化预览 APK（测试签名）
-├── mcxy-privacy-source.zip    # 完整源码、构建脚本与验证材料
+├── mcxy-1.0.19.apk            # 最新版预览 APK（v1.0.19，测试签名）
+├── mcxy-1.0.19-source.zip     # v1.0.19 完整源码、构建脚本与验证材料
+├── mcxy-toolfix.apk           # v1.0.17 工具调用参数兼容修复预览
+├── mcxy-toolfix-source.zip    # v1.0.17 工具调用参数兼容修复源码
+├── mcxy-privacy-preview.apk   # v1.0.17 隐私/布局优化预览
+├── mcxy-privacy-source.zip    # v1.0.17 隐私/布局优化源码
 └── README.md                  # MCXY 项目说明
 ```
 
@@ -99,16 +103,22 @@ README.md                # 项目介绍
 
 ### 当前版本
 
-**v1.0.17 · UI & Privacy Update**
+**v1.0.19 · 隔离与可靠性修复**（versionCode 20）
 
-- 优化主页和设置布局，改善窄屏阅读体验。
-- 账号脱敏不再显示末四位。
-- 增加实时 HTTP 请求访问日志。
-- 更换简洁的应用矢量图标。
+- 不再按第一句文字猜测或复用上游会话：没有可靠的显式上游 `session_id` 时使用完整历史，显式 `session_id` 仍支持。
+- 仅本次请求的附件加入图片登记；非流式与流式均处理内部识图工具，混合调用不派发。
+- 账号身份切换时作废旧 UID、会话、模型与文件缓存，并拒绝迟到的旧账号状态。
+- 上游非 2xx、坏帧、无结束标记/异常 EOF、空输出有明确错误；429 可识别。
+- 有界 HTTP 线程池、头部/正文限制；停止服务时关闭活跃连接和上游请求。
+- `tool_choice` / `parallel_tool_calls` 在派发前校验；Markdown 代码围栏示例不当工具调用；严格 JSON/schema 校验，不猜测参数。
+- 完整历史保留工具 ID/调用关联；上游前检查提示与工具定义预算，超限明确报错。
+- 设置 API Key 后本机客户端也须提供正确 Key；局域网启动必须配置 Key。
 
-当前优化版已经通过六项 Android 15 主机环境回归测试，覆盖多种屏幕尺寸、账号脱敏、本地请求日志及图标渲染；未使用真实账号或访问真实上游。
+此前版本：v1.0.18 汇总了布局、手机号脱敏、请求日志、新图标、工具参数兼容（toolfix）与协议标记清理（markerfix）；v1.0.17 为 UI & Privacy Update。
 
-> 安装包签名需与设备上已安装的版本一致，才能保留数据覆盖升级。测试签名版与原始发行签名版不是同一签名；预览版可覆盖上一版预览，不能覆盖原版。
+v1.0.19 已通过 19 项集成主机测试，以及账号状态、真实本地回环上游完整性/取消、工具解析等测试（部分覆盖重叠）；未验证真实手机/DSH 或真实上游。
+
+> 安装包签名需与设备上已安装的版本一致，才能保留数据覆盖升级。测试签名版与原始发行签名版不是同一签名；v1.0.19 可覆盖之前的同签名 MCXY 预览版，不能覆盖原版。
 
 **MCXY：让本地接口管理更轻、更直观。**
 
@@ -724,8 +734,9 @@ Release 页提供两个附件：
 
 近期 Release 另附 MCXY 独立 Android 版：
 
-- `mcxy-privacy-preview.apk` — 隐私/布局优化预览 APK（测试签名）
-- `mcxy-privacy-source.zip` — 源码、构建脚本与验证材料
+- `mcxy-1.0.19.apk` / `mcxy-1.0.19-source.zip` — 最新版 v1.0.19（隔离与可靠性修复）
+- `mcxy-toolfix.apk` / `mcxy-toolfix-source.zip` — v1.0.17 工具调用参数兼容修复
+- `mcxy-privacy-preview.apk` / `mcxy-privacy-source.zip` — v1.0.17 隐私/布局优化预览
 
 解压后 `bash start.sh` 即可，无需 clone。
 
