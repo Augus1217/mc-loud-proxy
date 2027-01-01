@@ -80,45 +80,46 @@ MCXY（mcxy）是一款使用原生 Java 开发的 Android 应用，将上游 AI
 
 ```text
 mcxy/
-├── mcxy-1.0.19.apk            # 最新版预览 APK（v1.0.19，测试签名）
-├── mcxy-1.0.19-source.zip     # v1.0.19 完整源码、构建脚本与验证材料
-├── mcxy-toolfix.apk           # v1.0.17 工具调用参数兼容修复预览
-├── mcxy-toolfix-source.zip    # v1.0.17 工具调用参数兼容修复源码
-├── mcxy-privacy-preview.apk   # v1.0.17 隐私/布局优化预览
-├── mcxy-privacy-source.zip    # v1.0.17 隐私/布局优化源码
+├── mcxy-1.0.29.apk            # 最新版预览 APK（v1.0.29，测试签名）
+├── mcxy-1.0.29-source.zip     # v1.0.29 完整源码、构建脚本与验证材料
+├── mcxy-1.0.19.apk / mcxy-1.0.19-source.zip     # v1.0.19 旧版
+├── mcxy-toolfix.apk / mcxy-toolfix-source.zip   # v1.0.17 工具调用参数修复
+├── mcxy-privacy-preview.apk / mcxy-privacy-source.zip  # v1.0.17 隐私/布局优化
 └── README.md                  # MCXY 项目说明
 ```
 
-源码包内结构：
+1.0.29 源码包内为 `source/` 目录，结构如下：
 
 ```text
-AndroidManifest.xml      # 应用声明与权限
-src/                     # 原生 Java 源码
-res/                     # 主题、字符串及矢量图标
-verification/            # 布局、隐私及请求日志回归测试
-build.sh                 # 原始构建脚本
-build-layout.sh          # 本地 SDK 构建脚本
-README.md                # 项目介绍
+source/
+├── AndroidManifest.xml      # 应用声明与权限
+├── src/                     # 原生 Java 源码
+├── res/                     # 主题、字符串及矢量图标
+├── verification/            # 布局、隐私、工具协议与请求日志回归测试
+├── RELEASE-1.0.*.md         # 各版本发布说明
+├── build.sh                 # 原始构建脚本
+├── build-layout.sh          # 本地 SDK 构建脚本
+├── build-unsigned.sh        # 未签名包构建脚本
+└── README.md                # 项目介绍
 ```
 
 ### 当前版本
 
-**v1.0.19 · 隔离与可靠性修复**（versionCode 20）
+**v1.0.29 · 工具协议边界修复**（versionCode 33）
 
-- 不再按第一句文字猜测或复用上游会话：没有可靠的显式上游 `session_id` 时使用完整历史，显式 `session_id` 仍支持。
-- 仅本次请求的附件加入图片登记；非流式与流式均处理内部识图工具，混合调用不派发。
-- 账号身份切换时作废旧 UID、会话、模型与文件缓存，并拒绝迟到的旧账号状态。
-- 上游非 2xx、坏帧、无结束标记/异常 EOF、空输出有明确错误；429 可识别。
-- 有界 HTTP 线程池、头部/正文限制；停止服务时关闭活跃连接和上游请求。
-- `tool_choice` / `parallel_tool_calls` 在派发前校验；Markdown 代码围栏示例不当工具调用；严格 JSON/schema 校验，不猜测参数。
-- 完整历史保留工具 ID/调用关联；上游前检查提示与工具定义预算，超限明确报错。
-- 设置 API Key 后本机客户端也须提供正确 Key；局域网启动必须配置 Key。
+- 修复 `stray_tag` 类工具协议边界：单/复数工具标签常见拼写、带属性的 JSON 批次、空外层包装、自闭合包装、合法调用后孤立的不完整外层标签、普通文本比较符号；流式最终解析保留前文语境。
+- 仍校验声明的工具、参数、必填项与调用策略；拒绝无归属参数和截断调用，不替模型编写参数或执行未知工具；诊断只记固定类别。
 
-此前版本：v1.0.18 汇总了布局、手机号脱敏、请求日志、新图标、工具参数兼容（toolfix）与协议标记清理（markerfix）；v1.0.17 为 UI & Privacy Update。
+1.0.20–1.0.29 期间的主要更新：
 
-v1.0.19 已通过 19 项集成主机测试，以及账号状态、真实本地回环上游完整性/取消、工具解析等测试（部分覆盖重叠）；未验证真实手机/DSH 或真实上游。
+- **会话连续性**：恢复安全的增量会话绑定（客户端会话标识 / 工具调用 ID 关联），新增 `/s/<slot>/v1` 会话槽与 `x-conversation-id` 等标识头；没有可靠标识时使用完整历史，不按首句猜测。
+- **工具协议**：工具数组批次方言、`<tool call>` 等拼写、`stray_tag` 边界、Markdown 代码围栏不当调用、严格 JSON/schema/必填项校验，不猜测参数。
+- **稳定性**：修复大工具目录被 413 误拦、`请求成功` 被误判为错误、上游 `bad_json` 诊断、流式分片合并、重复 POST，以及 `developer` 角色 / `input_text` / `output_text` 等兼容问题。
+- **安全**：账号/模型/会话隔离，匿名兼容仅限本机回环，冲突标识 fail-closed，HTTP 限制与停止服务清理。
 
-> 安装包签名需与设备上已安装的版本一致，才能保留数据覆盖升级。测试签名版与原始发行签名版不是同一签名；v1.0.19 可覆盖之前的同签名 MCXY 预览版，不能覆盖原版。
+v1.0.29 已通过九组主机探针（含 935 个新分片组合、1250 个旧组合、HTTP/SSE 三轮复用、长工具目录与历史隔离）；未验证真实手机/DSH 或真实上游。
+
+> 安装包签名需与设备上已安装的版本一致，才能保留数据覆盖升级。v1.0.20 起使用 New 测试签名（SHA-256：`0f3c221f9e5e1fdf7e11ad205cc16ac8fc1ef99dc580d7a76d3b23e86ccbe25c`）；v1.0.29 可覆盖 1.0.20–1.0.28 的同签名版本，不能覆盖 1.0.19 及更早预览或原版。
 
 **MCXY：让本地接口管理更轻、更直观。**
 
@@ -734,7 +735,8 @@ Release 页提供两个附件：
 
 近期 Release 另附 MCXY 独立 Android 版：
 
-- `mcxy-1.0.19.apk` / `mcxy-1.0.19-source.zip` — 最新版 v1.0.19（隔离与可靠性修复）
+- `mcxy-1.0.29.apk` / `mcxy-1.0.29-source.zip` — 最新版 v1.0.29（工具协议边界修复）
+- `mcxy-1.0.19.apk` / `mcxy-1.0.19-source.zip` — v1.0.19（隔离与可靠性修复）
 - `mcxy-toolfix.apk` / `mcxy-toolfix-source.zip` — v1.0.17 工具调用参数兼容修复
 - `mcxy-privacy-preview.apk` / `mcxy-privacy-source.zip` — v1.0.17 隐私/布局优化预览
 
