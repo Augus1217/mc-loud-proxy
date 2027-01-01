@@ -4,6 +4,8 @@
 
 上游有纯文本对话和上传文件通道，没有 `tools` 协议。本项目用「提示词 + 文本标记」模拟工具调用，并把**执行权交回客户端**：模型只负责说要调什么，真正干活的是调用方。
 
+> **独立 Android 版**：另提供原生 Java 应用 **MCXY**（不依赖 Node.js / Termux），安装即用，详见下文「独立 Android 版（MCXY）」。
+
 > ### 使用须知（请先读）
 >
 > - 本项目是**本地协议转换工具**，仅可用于**你自己拥有合法使用权的账号**；
@@ -190,6 +192,101 @@ VBS 以**窗口样式 0（隐藏）**运行 `powershell -File start.ps1 start`�
 Windows 上 TokenCatcher 用不了（它推的是 `127.0.0.1`，指手机本机），改用 `/setup` 手动粘贴。
 
 **内置工具与 Windows**：`open_app`、`list_apps` 已从项目中删除（连同它们依赖的 Android `pm` / `am` / `dumpsys` 机制），所以不再有"Windows 上不可用"的工具。剩下 6 个内置工具里只有 `inspect_jar` 依赖外部 `javap`（读 mod jar 用），Windows 上需要自行提供 JDK 并确保 `javap` 在 `PATH` 里。
+
+---
+
+## 独立 Android 版（MCXY）
+
+**轻量、独立的 Android 本地 AI 接口代理。**
+
+MCXY（mcxy）是一款使用原生 Java 开发的 Android 应用，将上游 AI 服务封装为统一的 OpenAI 兼容 HTTP 接口，方便在已经获得授权的环境中统一管理模型、请求和服务配置。应用无需依赖 Node.js、Termux 或额外运行时，安装后可以在 Android 设备上独立运行。
+
+`Android 7.0+` · `Java` · `OpenAI Compatible` · `SSE Streaming`
+
+### 功能亮点
+
+| 功能 | 说明 |
+| --- | --- |
+| 原生 Android 应用 | 轻量化部署，支持 Android 7.0（API 24）及以上版本。 |
+| 统一接口 | 提供 OpenAI 兼容的模型目录和聊天接口。 |
+| 流式响应 | 支持 SSE 流式输出及非流式 JSON 响应。 |
+| 思考与工具调用 | 支持思考参数、推理内容和部分工具调用格式的转换。 |
+| 会话管理 | 支持会话绑定及历史会话读取，实际行为取决于上游服务。 |
+| 灵活配置 | 默认模型、监听端口、访问范围、本地 API Key 等可通过界面设置。 |
+| 前台服务 | 在 Android 系统允许的情况下保持运行，通知栏提供状态及停止入口。 |
+| 运行日志 | UTC+8 时间戳，显示请求进入、HTTP 状态与耗时。 |
+| 隐私显示 | 账号/手机号仅显示前三位，剩余字符与末四位均被隐藏。 |
+| 极简界面 | 黑白灰配色、清晰布局和原创银白色矢量连接图标。 |
+
+### 接口概览
+
+| 方法 | 接口 | 用途 |
+| --- | --- | --- |
+| GET | `/health` | 检查本地服务状态 |
+| GET | `/v1/models` | 获取模型目录 |
+| POST | `/v1/chat/completions` | 聊天生成，支持流式和普通响应 |
+| GET | `/v1/sessions` | 查看会话列表 |
+| GET | `/v1/sessions/{id}/messages` | 查看会话消息 |
+
+接口为兼容实现，不保证与官方 OpenAI API 的全部功能及行为完全一致。模型能力、可用性、上下文限制及用量由实际服务决定。
+
+### 请求日志
+
+在「运行日志」中可以实时查看请求情况。以下为虚构的展示示例：
+
+```text
+10:24:08 [I] [请求] #1 GET /health · 已接收
+10:24:08 [I] [请求] #1 GET /health · HTTP 200 · 12ms
+10:24:11 [I] [请求] #2 POST /v1/chat/completions · 已接收
+10:24:14 [I] [请求] #2 POST /v1/chat/completions · HTTP 200 · 3015ms
+```
+
+新增访问日志仅记录必要的请求元数据，不记录密钥、认证请求头、正文、查询参数或真实会话标识。流式 HTTP 200 代表 HTTP 响应状态，不等同于上游生成一定成功。
+
+### 隐私与使用边界
+
+- 默认使用本机回环地址，建议保持默认的本地访问范围。
+- 账号在界面中仅显示前三位，例如 `138****`；脱敏仅改变展示，不改变实际配置。
+- 不公开分享真实账号、密钥、令牌、日志和包含敏感数据的截图。
+- 仅使用明确获准的上游服务及接口，遵守服务商条款；本项目不是 OpenAI 或上游服务的官方客户端。
+
+### 项目结构与获取
+
+仓库 `mcxy/` 目录包含源码包与预览安装包，详细说明见 [mcxy/README.md](mcxy/README.md)：
+
+```text
+mcxy/
+├── mcxy-privacy-preview.apk   # 隐私/布局优化预览 APK（测试签名）
+├── mcxy-privacy-source.zip    # 完整源码、构建脚本与验证材料
+└── README.md                  # MCXY 项目说明
+```
+
+源码包内结构：
+
+```text
+AndroidManifest.xml      # 应用声明与权限
+src/                     # 原生 Java 源码
+res/                     # 主题、字符串及矢量图标
+verification/            # 布局、隐私及请求日志回归测试
+build.sh                 # 原始构建脚本
+build-layout.sh          # 本地 SDK 构建脚本
+README.md                # 项目介绍
+```
+
+### 当前版本
+
+**v1.0.17 · UI & Privacy Update**
+
+- 优化主页和设置布局，改善窄屏阅读体验。
+- 账号脱敏不再显示末四位。
+- 增加实时 HTTP 请求访问日志。
+- 更换简洁的应用矢量图标。
+
+当前优化版已经通过六项 Android 15 主机环境回归测试，覆盖多种屏幕尺寸、账号脱敏、本地请求日志及图标渲染；未使用真实账号或访问真实上游。
+
+> 安装包签名需与设备上已安装的版本一致，才能保留数据覆盖升级。测试签名版与原始发行签名版不是同一签名；预览版可覆盖上一版预览，不能覆盖原版。
+
+**MCXY：让本地接口管理更轻、更直观。**
 
 ---
 
@@ -612,6 +709,7 @@ start.ps1 / start.cmd       Windows 启动脚本
 start-hidden.vbs            Windows 隐藏启动（双击 start.cmd 时转交给它，不弹控制台）
 config.example.json         配置模板
 tools/token-catcher/        取令牌用的 WebView 壳（APK + 源码 + build.sh）
+mcxy/                       独立 Android 版 MCXY（预览 APK + 源码包 + README）
 tools/tests/toolmark.test.mjs  工具标记流式判定回归（自带 mock 上游，无需账号）
 ```
 
@@ -623,6 +721,11 @@ Release 页提供两个附件：
 
 - `mc-loud-proxy-source.zip` — 全部源码
 - `TokenCatcher.apk` — 手机端取令牌工具
+
+近期 Release 另附 MCXY 独立 Android 版：
+
+- `mcxy-privacy-preview.apk` — 隐私/布局优化预览 APK（测试签名）
+- `mcxy-privacy-source.zip` — 源码、构建脚本与验证材料
 
 解压后 `bash start.sh` 即可，无需 clone。
 
